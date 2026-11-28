@@ -38,6 +38,7 @@
     const fn = SCREENS[view.name] || SCREENS.home;
     app.innerHTML = fn(view.p);
     const sh = app.querySelector('.shell'); if (sh) sh.scrollTop = 0;
+    syncBgm();
     after();
   }
   addEventListener('popstate', ev => {
@@ -724,6 +725,7 @@
     seeAnswer(cur());
     const sh0 = app.querySelector('.shell'), y = sh0 ? sh0.scrollTop : 0;
     app.innerHTML = scrRun();
+    syncBgm();
     // 問題が変わったときだけ入場の動きをつける（マークを押すたびに揺れないように）
     const key = run.idx + (covering(cur()) ? 'c' : '');
     if (key !== shownIdx) { const w = app.querySelector('.runwrap'); if (w) w.classList.add('enter'); shownIdx = key; }
@@ -740,16 +742,25 @@
     if (S.suspended) { pendingStart = opt; return conflictModal(); }
     stopAll();
     const r = SQ.newRun(opt);
-    if (!r.items.length) { toast('まだ問題が収録されていません'); return; }
+    if (!r.items.length) { FX.play('bump'); toast('まだ問題が収録されていません'); return; }
     run = r;
     shownIdx = -1;
     lastTick = idleAt = Date.now();
     FX.clear();
     persist();
     go('run');
-    FX.play('start');
+    // 簿記クエストと同じ：本試験モード（模試）はレバーとリールの「ゲームスタート」、練習は「クエストスタート」
+    FX.play(road() ? 'gameStart' : 'questStart');
     FX.banner(road() ? 'GAME START' : 'PRACTICE', 'go', runTitle());
   }
+  // BGM（簿記クエストと同じ曲の切り替え）：本試験モードは模試の曲、練習は練習の曲（5コンボ以上はフィーバーの曲）、
+  // ほかの画面はメニューの曲。一時停止中は止める
+  function syncBgm() {
+    if (view.name === 'run' && run && !run.finished) { if (run.paused) FX.bgmStop(); else FX.bgm(road() ? 'exam' : 'practice'); }
+    else FX.bgm('menu');
+  }
+  // マークの音：練習は選んだ番号で音程が変わる「セレクト」、本試験モードは控えめな「ムーブ」（簿記クエストと同じ）
+  function markSound(i) { if (road()) FX.play('move'); else FX.play('select', i || 0); }
   function persist() {
     if (!run || run.finished) return;
     S.suspended = SQ.saveRun(run);
@@ -774,7 +785,7 @@
     return -1;
   }
   // 練習モードの「次へ」：まだ解いていない次の問題へ。全部解いたら結果へ。
-  function advance() { const i = nextUndone(); if (i < 0) finish(); else goIdx(i); }
+  function advance() { const i = nextUndone(); if (i < 0) finish(); else { FX.play('whoosh'); goIdx(i); } }
 
   // 本試験モードで問題 i を終えたあとの行き先：同じ時限の次の問題／次の時限の表紙／提出
   function moveOn(i) {
@@ -800,7 +811,7 @@
     const p = run.periods[run.curP];
     run.idx = p.from;
     persist();
-    FX.play('start');
+    FX.play('whoosh');
     renderRun('top');
   }
   function openPeriod() {
@@ -826,7 +837,7 @@
       if (small) xp = Math.ceil(xp / 2);
       if (ok && run.combo >= 5) xp = Math.round(xp * 1.5);
     }
-    return { ok, mid, pts, xp, combo: run.combo, prev: before, broke: before >= 5 && !ok };
+    return { ok, mid, pts, xp, combo: run.combo, prev: before, broke: before >= 5 && !ok, revealed: !!it.revealed };
   }
   function panelPoint() {
     const p = $('#qpanel');
@@ -837,15 +848,19 @@
   function playFx(info, word, stampHost) {
     if (info.xp) gainXp(info.xp);
     const [x, y] = panelPoint();
+    // 音は簿記クエストと同じ：本試験モード（模試）の正解は「正解＋コイン」、部分点は「チャンス」、不正解も明るい「ドンマイ」。
+    // 練習の正解はコンボで音程が上がる。解答を見た問題はコンボなしの正解音
     if (info.ok) {
-      FX.play('ok', info.combo); FX.burst(x, y, null, 26, 8); FX.ring(x, y, '#ffb300'); FX.haptic(12);
+      if (road()) { FX.play('correct', 3); FX.play('coin'); } else FX.play('correct', info.revealed ? 1 : info.combo);
+      FX.burst(x, y, null, 26, 8); FX.ring(x, y, '#ffb300'); FX.haptic(12);
+      if (info.combo === 3 || info.combo === 7) FX.play('combo', info.combo, 0.45);
       if (info.combo === 3) FX.banner('3 COMBO', 'combo', 'いい流れ');
       if (info.combo === 5) { FX.play('fever'); FX.banner('FEVER!!', 'fever', 'XP 1.5倍'); }
-      if (info.combo === 10) FX.banner('10 COMBO', 'combo', '合格者の手つき');
-    } else if (info.mid) { FX.play('partial'); FX.burst(x, y, '#29a3f0', 12, 5); }
-    else { FX.play('ng'); const p = $('#qpanel'); if (p) { p.classList.remove('wobble'); void p.offsetWidth; p.classList.add('wobble'); } }
+      if (info.combo === 10) { FX.play('combo', 10, 0.45); FX.banner('10 COMBO', 'combo', '合格者の手つき'); }
+    } else if (info.mid) { FX.play('chance'); FX.burst(x, y, '#29a3f0', 12, 5); }
+    else { FX.play('wrong'); const p = $('#qpanel'); if (p) { p.classList.remove('wobble'); void p.offsetWidth; p.classList.add('wobble'); } }
     FX.fever(run.combo >= 5);
-    if (info.broke) FX.pop(info.prev + ' COMBO までいった！', x, y - 40, 'cheer');
+    if (info.broke) { FX.play('comboBreak'); FX.pop(info.prev + ' COMBO までいった！', x, y - 40, 'cheer'); }
     if (info.pts > 0) FX.pop('+' + fmtPts(info.pts) + (run.stage ? '点' : ''), x, y, info.ok ? 'xp' : '');
     if (road()) FX.judge(info.ok ? 'ok' : info.mid ? 'mid' : 'ng', word || (info.ok ? '正解' : info.mid ? '部分点' : '伸びしろ'));
     else if (stampHost) FX.stamp(stampHost, info.ok, info.ok ? '正解' : info.mid ? '部分点' : '伸びしろ');
@@ -862,7 +877,7 @@
     if (it.revealed) return;
     const before = SQ.todayCount();
     SQ.record(it.q.id, it.score);
-    if (before < S.set.goal && SQ.todayCount() >= S.set.goal) setTimeout(() => FX.banner('今日の目標達成!', 'record', S.set.goal + '問クリア'), 600);
+    if (before < S.set.goal && SQ.todayCount() >= S.set.goal) setTimeout(() => { FX.play('daily'); FX.banner('今日の目標達成!', 'record', S.set.goal + '問クリア'); }, 600);
     SQ.store.save();
   }
   function setLastJudge(it, i) {
@@ -894,6 +909,7 @@
     if (it.q.kind === 'mcq' && editable(it) && canCommit(it)) { info = gradeMcq(it); setLastJudge(it, i); }
     persist();
     if (info) { moveOn(i); playFx(info); return; }
+    FX.play('whoosh');
     moveOn(i);
   }
   function submit() {
@@ -975,7 +991,7 @@
       it.tries = 1; it.wrongPick = i; it.oralPhase = 'hint';
       persist();
       renderRun('turn');
-      FX.play('ng');
+      FX.play('wrong');
       FX.speak(t.hint || '');
       return;
     } else {
@@ -1018,15 +1034,16 @@
   function pause(reason) {
     if (!run || run.finished || run.paused) return;
     run.paused = true; run.interrupted = true;
-    clearTimeout(autoTimer); FX.hush(); FX.fever(false);
+    clearTimeout(autoTimer); FX.hush(); FX.fever(false); FX.bgmStop();
     persist();
     modal(`<div class="sheethead"><h2>一時停止</h2></div>
-      <p class="muted">${reason === 'idle' ? '2分間操作がなかったので、一時停止しました。<br>' : ''}解答はこのブラウザに保存しました。止まっている間の時間は数えません。ホームに戻っても、あとで続きから解けます。</p>
+      <p class="muted">${reason === 'idle' ? '2分間操作がなかったので、一時停止しました。<br>' : ''}解答はこのブラウザに保存しました。止まっている間の時間は数えません。BGMも止めています。ホームに戻っても、あとで続きから解けます。</p>
       <div class="actions"><button class="primary" data-act="resumeClock">続ける</button><button data-act="leave">ホームへ戻る</button>${road() ? '<button data-act="submitNow">ここで提出して採点</button>' : ''}</div>`, resumeClock);
   }
   function resumeClock() {
     if (!run || run.finished) return;
     run.paused = false; lastTick = idleAt = Date.now();
+    syncBgm();
     FX.fever(run.combo >= 5);
   }
   function leave() {
@@ -1049,6 +1066,7 @@
     go('run');
     const it = cur();
     if (it.q.kind === 'oral' && it.started && !it.done && !covering(it)) renderRun('turn');
+    FX.play('start');
     FX.banner('RESUME', 'go', runTitle());
   }
 
@@ -1251,12 +1269,20 @@
     last.shown = true;
     const { res, event, run: r, reference } = last;
     const el = $('#cnt');
-    if (el) FX.countUp(el, Number(el.dataset.to), 1000, r.stage && !res.abc ? (Number.isInteger(Math.round(res.score * 10) / 10) ? 0 : 1) : 0);
+    // 音は簿記クエストの結果発表と同じ：ランクを叩きつける音、数字が回る音、合格・不合格のファンファーレ
+    if (el) FX.countUp(el, Number(el.dataset.to), 1000, r.stage && !res.abc ? (Number.isInteger(Math.round(res.score * 10) / 10) ? 0 : 1) : 0, p => FX.play('count', p));
     const bar = $('.passbar i'); if (bar) requestAnimationFrame(() => bar.classList.add('go'));
     document.querySelectorAll('.secbar u').forEach(u => requestAnimationFrame(() => u.classList.add('go')));
+    setTimeout(() => FX.play('rank'), 380);
+    if (!r.stage && 'SA'.includes(res.rank)) setTimeout(() => FX.play('fanfare', res.rank), 660);
     setTimeout(() => {
       const seal = $('.seal'); if (seal) seal.classList.add('go');
-      if (!r.stage) { FX.play(res.ratio >= 0.65 ? 'pass' : 'fail'); if (res.ratio >= 0.65) FX.confetti(70); return; }
+      if (!r.stage) {
+        if (res.perfect === res.total && res.total) FX.play('record');
+        else if ('CD'.includes(res.rank)) FX.play('comboBreak');
+        if (res.ratio >= 0.65) FX.confetti(70);
+        return;
+      }
       if (reference) { FX.play('fail'); FX.banner('参考記録', 'sad', '解答を見たため'); return; }
       if (res.pass) {
         FX.play('pass'); FX.confetti(event === 'final' ? 220 : 110);
@@ -1283,7 +1309,10 @@
     const chk = k => `<input type="checkbox" data-set="${k}" ${s[k] ? 'checked' : ''}>`;
     modal(`<div class="sheethead"><h2>設定</h2><button data-act="closeModal">閉じる</button></div>
       <div class="settings">
-        <label class="setting"><span>効果音の音量 <b id="volv">${s.vol}</b></span><input type="range" min="0" max="100" step="10" value="${s.vol}" data-set="vol"></label>
+        <label class="setting"><span>効果音 <b id="volv">${s.vol}</b></span><input type="range" min="0" max="100" value="${s.vol}" data-set="vol" aria-label="効果音の音量"></label>
+        <label class="setting"><span>BGM <b id="bgmv">${s.bgm}</b></span><input type="range" min="0" max="100" value="${s.bgm}" data-set="bgm" aria-label="BGMの音量"></label>
+        <div class="setting sfxtest"><span>試し聴き</span><div class="actions">${[['correct', '正解'], ['combo', 'コンボ'], ['fever', 'フィーバー'], ['level', 'レベルアップ'], ['miss', 'ドンマイ'], ['pass', '合格']].map(([k, t]) => `<button class="small" data-act="sfx" data-k="${k}">${t}</button>`).join('')}</div></div>
+        <p class="mini">効果音とBGMは簿記ドパミンクエストと同じものです（アプリ内で合成した音と曲。BGMは0にすると止まります）。iPhoneは消音モード（本体の消音スイッチ・アクションボタン）の間、効果音とBGMが鳴りません。音が出ないときは消音を解除して画面を一度タップしてください。</p>
         <label class="setting"><span>演出（紙吹雪・揺れ・フィーバー）</span>${chk('fx')}</label>
         <label class="setting"><span>口述で試験官の質問を読み上げる</span>${chk('voice')}</label>
         <label class="setting"><span>解答を表示したままにする（「解答を見る」の状態。オンの間に開いた問題は記録に入りません）</span>${chk('dock')}</label>
@@ -1303,7 +1332,9 @@
         <h3>解き方</h3>
         <p>制限時間はありません。かかった時間は、結果画面で時限ごとに本番の試験時間と比べます。「次へ進む」で答え合わせをして次の問題へ。直前の問題の正誤は、次の問題の上に小さく残ります。「解答を見る」を押すと、PCでは問題の隣、スマホでは問題の下に解答が出ます。「解答を閉じる」を押すまで、次の問題以降も解答を出したままにします。解答を見た問題は学習記録に入らず、本試験モードではその挑戦が参考記録になります。</p>
         <h3>中断と再開</h3>
-        <p>「中断」を押すか、2分間操作がないと一時停止します。止まっている間の時間は数えません。ホームに戻っても、解答はこのブラウザに残っていて、「続きを解く」から再開できます。</p>
+        <p>「中断」を押すか、2分間操作がないと一時停止します（BGMも止まります）。止まっている間の時間は数えません。ホームに戻っても、解答はこのブラウザに残っていて、「続きを解く」から再開できます。</p>
+        <h3>音</h3>
+        <p>効果音とBGMは簿記ドパミンクエストと同じです。BGMはホームなどではメニューの曲、本試験モードでは模試の曲、練習では練習の曲（5コンボ以上でフィーバーの曲）に切り替わります。音量は設定で変えられます。</p>
         <h3>論文・記述・口述</h3>
         <p><b>論文・記述</b>：答案を書く代わりに「論点 → 規範 → 結論」や「登記の目的 → 原因 → 添付情報 → 登録免許税」を選び、答案用紙に骨組みを書き込みます。司法書士の記述式は本番の答案用紙と同じく欄ごとの表で、添付情報は【添付情報一覧】の記号で答えます。<br><b>口述</b>：試験官の質問に答えます。間違えると副査が助け舟を出します（その後の正解は半分の評価）。</p>
         <h3>この版について</h3>
@@ -1344,7 +1375,7 @@
     exam(d) { closeModal(false); go('exam', { id: d.id }); },
     settings() { settingsModal(); },
     help() { helpModal(); },
-    closeModal(d, el, ev) { if (el.classList.contains('overlay') && ev.target !== el) return; closeModal(); },
+    closeModal(d, el, ev) { if (el.classList.contains('overlay') && ev.target !== el) return; FX.play('back'); closeModal(); },
     road(d) { closeModal(false); const r = SQ.road(d.exam), e = SQ.exam(d.exam); startRun({ exam: d.exam, stage: e.stages[r.stage].id, mode: 'road' }); },
     practice(d) { closeModal(false); startRun({ exam: d.exam, stage: d.stage, mode: 'practice' }); },
     drill() { drillModal(); },
@@ -1353,7 +1384,7 @@
       closeModal(false);
       startRun({ ids: shuffle(pool).slice(0, 10).map(q => q.id), mode: 'practice', label: '一問一答ラッシュ', exam: d.exam === 'all' ? null : d.exam });
     },
-    weak() { const ids = shuffle(SQ.weakIds()).slice(0, 20); if (!ids.length) return toast('間違えた問題はまだありません'); startRun({ ids, mode: 'practice', label: '苦手をほどく' }); },
+    weak() { const ids = shuffle(SQ.weakIds()).slice(0, 20); if (!ids.length) { FX.play('bump'); return toast('間違えた問題はまだありません'); } startRun({ ids, mode: 'practice', label: '苦手をほどく' }); },
     records() { closeModal(false); go('records'); },
     resumeRun() { pendingStart = null; resumeSaved(); },
     discardRun() {
@@ -1375,12 +1406,12 @@
     prev() { goIdx(run.idx - 1); },
     next() { if (road()) nextRoad(); else advance(); },
     flag() { const it = cur(); it.flag = !it.flag; persist(); renderRun('keep'); },
-    pick(d) { const it = cur(); if (!editable(it)) return; it.ans = Number(d.i); FX.play('pick'); persist(); renderRun('keep'); FX.bump($('#markbar .mb.on:not(.selbox)')); },
-    sel() { const it = cur(); if (!editable(it)) return; it.sel = !it.sel; FX.play('pick'); persist(); renderRun('keep'); },
+    pick(d) { const it = cur(); if (!editable(it)) return; it.ans = Number(d.i); markSound(Number(d.i)); persist(); renderRun('keep'); FX.bump($('#markbar .mb.on:not(.selbox)')); },
+    sel() { const it = cur(); if (!editable(it)) return; it.sel = !it.sel; FX.play(road() ? 'move' : 'pick'); persist(); renderRun('keep'); },
     tf(d) {
       const it = cur(); if (!editable(it)) return;
       it.ans = it.ans || []; it.ans[Number(d.i)] = d.v === '1';
-      FX.play('pick'); persist(); renderRun('keep');
+      markSound(d.v === '1' ? 0 : 1); persist(); renderRun('keep');
       FX.bump(document.querySelector(`#markbar [data-act="tf"][data-i="${d.i}"][data-v="${d.v}"]`));
     },
     commit() { commitMcq(); },
@@ -1390,7 +1421,7 @@
       const s = it.q.steps[it.step], i = Number(d.i);
       if (s.type === 'multi') { const a = it.stepAns[it.step] || []; it.stepAns[it.step] = a.includes(i) ? a.filter(x => x !== i) : a.concat(i).sort((x, y) => x - y); }
       else it.stepAns[it.step] = i;
-      FX.play('pick'); persist(); renderRun('keep');
+      markSound(i); persist(); renderRun('keep');
     },
     commitStep() { commitStep(); },
     stepNext() { stepNext(); },
@@ -1399,6 +1430,14 @@
     oralNext() { oralNext(); },
     reveal() { setDock(!S.set.dock); },
     closeDock() { setDock(false); },
+    // 設定の「試し聴き」（簿記クエストと同じ組み合わせ）
+    sfx(d) {
+      const k = d.k;
+      if (k === 'correct') FX.play('correct', 3);
+      else if (k === 'combo') { FX.play('correct', 7); FX.play('combo', 7, 0.3); }
+      else if (k === 'miss') FX.play('wrong');
+      else FX.play(k);
+    },
     export() {
       const blob = new Blob([SQ.store.exportText()], { type: 'application/json' });
       const a = document.createElement('a');
@@ -1411,25 +1450,37 @@
       SQ.store.reset(); S = SQ.store.S; closeModal(false); go('home', {}, true); toast('記録を消しました');
     }
   };
-  const OWN_SOUND = { closeModal: 1, pick: 1, sel: 1, tf: 1, opt: 1, oralPick: 1, commit: 1, commitStep: 1, road: 1, practice: 1, drillGo: 1, weak: 1, next: 1, resumeRun: 1, openPeriod: 1, nextPeriod: 1 };
+  // ボタンの音は簿記クエストと同じ分け方：戻る系は「バック」、問題・時限の行き来は「ムーブ」、ほかは「OK」。
+  // マーク・答え合わせ・開始・次へなどは、それぞれの場面で専用の音を鳴らす
+  const OWN_SOUND = { closeModal: 1, pick: 1, sel: 1, tf: 1, opt: 1, oralPick: 1, commit: 1, commitStep: 1, road: 1, practice: 1, drillGo: 1, weak: 1, next: 1, resumeRun: 1, openPeriod: 1, nextPeriod: 1, sfx: 1, startAnyway: 1 };
+  const BACK_SOUND = { home: 1, pause: 1, leave: 1, prev: 1, closeDock: 1 };
+  const MOVE_SOUND = { nav: 1, period: 1 };
+  function clickSound(act) {
+    if (OWN_SOUND[act]) return;
+    if (act === 'reveal') return FX.play(S.set.dock ? 'back' : 'ok');
+    FX.play(BACK_SOUND[act] ? 'back' : MOVE_SOUND[act] ? 'move' : 'ok');
+  }
   document.addEventListener('click', ev => {
     const el = ev.target.closest('[data-act]');
     if (!el || el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.disabled) return;
     const fn = ACT[el.dataset.act];
     if (!fn) return;
     if (run && run.paused && view.name === 'run' && !el.closest('#modal-root')) return;
-    if (!OWN_SOUND[el.dataset.act]) FX.play('tap');
+    FX.unlock();
+    clickSound(el.dataset.act);
     fn(el.dataset, el, ev);
   });
   document.addEventListener('change', ev => {
     const el = ev.target;
     if (el.dataset.set) {
       const k = el.dataset.set;
-      if (k === 'dock') { setDock(el.checked); return; }
+      if (k === 'dock') { setDock(el.checked); FX.play('tick'); return; }
       S.set[k] = el.type === 'checkbox' ? el.checked : el.type === 'range' || k === 'goal' ? Number(el.value) : el.value;
       if (k === 'vol') FX.setVol();
+      if (k === 'bgm') FX.setBgmVol();
       if (k === 'fx') document.body.classList.toggle('lite', !S.set.fx);
       SQ.store.save();
+      FX.play('tick');
       return;
     }
     if (el.dataset.act === 'target') { S.targets[el.dataset.exam] = el.value; SQ.store.save(); render(); return; }
@@ -1442,9 +1493,10 @@
   document.addEventListener('input', ev => {
     const el = ev.target;
     if (el.dataset.set === 'vol') { S.set.vol = Number(el.value); const v = $('#volv'); if (v) v.textContent = el.value; FX.setVol(); }
+    if (el.dataset.set === 'bgm') { S.set.bgm = Number(el.value); const v = $('#bgmv'); if (v) v.textContent = el.value; FX.setBgmVol(); }
   });
   document.addEventListener('keydown', ev => {
-    if (modalRoot.innerHTML) { if (ev.key === 'Escape') closeModal(); return; }
+    if (modalRoot.innerHTML) { if (ev.key === 'Escape') { FX.play('back'); closeModal(); } return; }
     if (view.name !== 'run' || !run || run.paused || ev.target.closest('input,select,textarea')) return;
     const it = cur(), n = Number(ev.key);
     if (covering(it)) { if (ev.key === 'Enter') { ev.preventDefault(); openPeriod(); } return; }

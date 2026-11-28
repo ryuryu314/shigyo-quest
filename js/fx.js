@@ -1,4 +1,6 @@
-/* 士業ドパミンクエスト — ドパミン演出（合成効果音・粒子・バナー・ハンコ・XPゲージ・読み上げ）
+/* 士業ドパミンクエスト — ドパミン演出（効果音・BGM・粒子・バナー・ハンコ・XPゲージ・読み上げ）
+ * 効果音と BGM は簿記ドパミンクエストと同じ（js/synth.js・js/bgm.js。Web Audio でその場で合成し、音源ファイルや外部通信は使わない）。
+ * 音量の決め方・ファンファーレ中に BGM を下げる仕組み・iPhone の音の解錠も簿記クエストに合わせている。
  * 動きは transform / opacity と canvas だけ。「演出」オフや「視差効果を減らす」では揺れ・点滅を出さない。
  */
 (function () {
@@ -10,84 +12,42 @@
   const calm = () => !set().fx || (motion && motion.matches);
   const rand = (a, b) => a + Math.random() * (b - a);
 
-  /* ================= 効果音（WebAudio で合成） ================= */
-  let ac = null, master = null;
-  function audio() {
-    if (ac) return ac;
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return null;
-    ac = new AC();
-    const comp = ac.createDynamicsCompressor();
-    comp.threshold.value = -18; comp.ratio.value = 4;
-    master = ac.createGain();
-    master.connect(comp); comp.connect(ac.destination);
-    setVol();
-    return ac;
-  }
-  function setVol() { if (master) master.gain.value = (set().vol / 100) * 0.55; }
+  /* ================= 効果音と BGM（簿記ドパミンクエストと同じ） ================= */
+  let ac = null;
+  try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { ac = null; }
+  const level = () => (set().vol / 100) * 0.6;
+  const syn = window.SQSynth ? window.SQSynth(ac, { level }) : { SFX: {}, setLevel() { /* noop */ } };
+  const SFX = syn.SFX;
+  // BGM は効果音とは別の音量で、大きなファンファーレの間だけ下げる
+  const bgmLevel = () => ((set().bgm == null ? 40 : set().bgm) / 100) * 0.25;
+  const bgm = window.createBgm && ac ? window.createBgm(ac, { level: bgmLevel }) : null;
+  const DUCK = new Set(['level', 'fever', 'crit', 'pass', 'bigBonus', 'premium', 'fanfare', 'record', 'daily', 'freeze']);
+  let feverOn = false;
+  // iOS の古い版は無音バッファの再生を伴わないと解錠されないことがある
   function unlock() {
-    const a = audio();
-    if (a && a.state !== 'running') a.resume().catch(() => {});
-    hint();
+    if (!ac || ac.state === 'running') return undefined;
+    try { const b = ac.createBuffer(1, 1, 22050), s = ac.createBufferSource(); s.buffer = b; s.connect(ac.destination); s.start(0); } catch (e) { /* unsupported */ }
+    try { const p = ac.resume(); return p && p.then ? p.catch(() => {}) : undefined; } catch (e) { return undefined; }
   }
-  function hint() { const h = $('#sound-hint'); if (h) h.classList.toggle('show', !!ac && set().vol > 0 && ac.state !== 'running'); }
-  const live = () => ac && ac.state === 'running' && set().vol > 0;
-  function tone(f, dur, type, vol, when, slide) {
-    if (!live()) return;
-    const t = ac.currentTime + (when || 0);
-    const o = ac.createOscillator(), g = ac.createGain();
-    o.type = type || 'square';
-    o.frequency.setValueAtTime(f, t);
-    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, f * slide), t + dur);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol || 0.1, t + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g); g.connect(master);
-    o.start(t); o.stop(t + dur + 0.03);
+  function hint() { const h = $('#sound-hint'); if (h) h.classList.toggle('show', !!ac && (set().vol > 0 || bgmLevel() > 0) && ac.state !== 'running'); }
+  if (ac) { ac.onstatechange = hint; setTimeout(hint, 1500); }
+  addEventListener('touchend', unlock, { passive: true });
+  addEventListener('pointerdown', unlock, { passive: true });
+  addEventListener('keydown', unlock);
+  function run(name, args) { try { SFX[name](...args); } catch (e) { /* 音が出なくても操作は止めない */ } }
+  // iOS などでは最初の操作で再生が許可されるまで非同期に待つ
+  function play(name, ...args) {
+    if (!SFX[name] || !ac || set().vol <= 0) return;
+    if (bgm && DUCK.has(name)) bgm.duck();
+    if (ac.state === 'running') run(name, args);
+    else { const pending = unlock(); if (pending) pending.then(() => { if (ac && ac.state === 'running') run(name, args); }); }
   }
-  function noise(dur, vol, when, freq, type) {
-    if (!live()) return;
-    const t = ac.currentTime + (when || 0);
-    const len = Math.max(1, Math.floor(ac.sampleRate * dur));
-    const buf = ac.createBuffer(1, len, ac.sampleRate), d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-    const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
-    src.buffer = buf; f.type = type || 'bandpass'; f.frequency.value = freq || 1200;
-    g.gain.setValueAtTime(vol || 0.1, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(f); f.connect(g); g.connect(master);
-    src.start(t); src.stop(t + dur + 0.02);
-  }
-  const st = (f, s) => f * Math.pow(2, s / 12);
-  const SFX = {
-    tap() { tone(880, 0.05, 'triangle', 0.07); },
-    pick() { tone(988, 0.06, 'triangle', 0.09); tone(1319, 0.05, 'triangle', 0.05, 0.03); },
-    ok(combo) {
-      const b = st(523, Math.min(combo || 0, 12));
-      [0, 4, 7, 12].forEach((s, i) => tone(st(b, s), 0.16, 'square', 0.07, i * 0.055));
-      [0, 1, 2].forEach(i => tone(rand(2600, 4200), 0.08, 'sine', 0.035, 0.22 + i * 0.05));
-      if (combo >= 5) tone(st(b, -12), 0.3, 'sawtooth', 0.05, 0);
-    },
-    partial() { [0, 4, 7].forEach((s, i) => tone(st(587, s), 0.14, 'triangle', 0.08, i * 0.06)); },
-    ng() { tone(392, 0.2, 'sine', 0.14, 0, 0.62); tone(523, 0.12, 'triangle', 0.07, 0.17); tone(659, 0.22, 'triangle', 0.07, 0.25); },
-    stamp() { noise(0.09, 0.28, 0, 700, 'lowpass'); tone(120, 0.14, 'sine', 0.3, 0, 0.5); },
-    start() {
-      noise(0.35, 0.06, 0, 2000, 'highpass');
-      [0, 7, 12, 16, 19, 24].forEach((s, i) => tone(st(392, s), 0.12, 'square', 0.06, 0.08 + i * 0.06));
-      tone(st(392, 24), 0.5, 'sawtooth', 0.05, 0.5);
-    },
-    level() { [0, 4, 7, 12, 16].forEach((s, i) => tone(st(659, s), 0.18, 'square', 0.07, i * 0.07)); tone(st(659, 24), 0.6, 'triangle', 0.06, 0.4); },
-    pass() {
-      const seq = [[0, 0], [4, 0.12], [7, 0.24], [12, 0.36], [7, 0.52], [12, 0.64]];
-      seq.forEach(([s, w]) => { tone(st(523, s), 0.22, 'square', 0.07, w); tone(st(262, s), 0.22, 'triangle', 0.06, w); });
-      [0, 4, 7, 12].forEach(s => tone(st(523, s), 1.1, 'sawtooth', 0.025, 0.85));
-      noise(1.2, 0.05, 0.85, 6000, 'highpass');
-    },
-    fail() { [0, 3, 7, 10, 12].forEach((s, i) => tone(st(440, s), 0.16, 'triangle', 0.07, i * 0.09)); },
-    tick() { tone(1500, 0.025, 'square', 0.04); },
-    coin() { tone(1319, 0.06, 'square', 0.05); tone(1760, 0.12, 'square', 0.05, 0.05); },
-    fever() { [0, 5, 7, 12, 17, 19, 24].forEach((s, i) => tone(st(440, s), 0.1, 'square', 0.06, i * 0.04)); }
-  };
-  function play(name, ...args) { if (!ac) return; try { SFX[name](...args); } catch (e) { /* 音が出なくても操作は止めない */ } }
+  function setVol() { syn.setLevel(level()); hint(); }
+  // 曲: menu（ホームなど）・practice（練習）・fever（練習で5コンボ以上）・exam（本試験モード）
+  const bgmPlay = name => { if (bgm) bgm.play(name === 'practice' && feverOn ? 'fever' : name); };
+  const bgmStop = () => { if (bgm) bgm.stop(); };
+  const bgmHold = on => { if (bgm) bgm.hold(on); };
+  const setBgmVol = () => { if (bgm) bgm.setLevel(); hint(); };
 
   /* ================= 粒子（#fx canvas） ================= */
   const cv = $('#fx'), cx = cv.getContext('2d');
@@ -159,27 +119,34 @@
     document.body.appendChild(el); judgeEl = el;
     setTimeout(() => { if (judgeEl === el) { el.remove(); judgeEl = null; } }, 900);
   }
-  // ハンコ：正解は朱色、不正解はオレンジの「伸びしろ」
+  // ハンコ：正解は朱色、不正解はオレンジの「伸びしろ」。押した瞬間の音は簿記クエストと同じく少し遅らせる
   function stamp(host, ok, text) {
     if (!host) return;
     const el = document.createElement('div');
     el.className = 'stamp ' + (ok ? 'ok' : 'ng'); el.setAttribute('aria-hidden', 'true');
     el.innerHTML = '<b>' + SQ.esc(text || (ok ? '正解' : '伸びしろ')) + '</b>';
     host.appendChild(el);
-    play('stamp');
+    play('stamp', !!ok, 0.19);
   }
-  function fever(on) { document.body.classList.toggle('fever', !!on && !calm()); }
-  function countUp(el, to, ms, digits) {
+  // フィーバー：画面の光と、練習中の BGM をフィーバーの曲に（簿記クエストと同じ）
+  function fever(on) {
+    feverOn = !!on;
+    document.body.classList.toggle('fever', feverOn && !calm());
+    if (bgm && /^(practice|fever)$/.test(bgm.current() || '')) bgm.play(feverOn ? 'fever' : 'practice');
+  }
+  // tick(p) は数字が回る間に呼ぶ（簿記クエストの「カウント」の音）
+  function countUp(el, to, ms, digits, tick) {
     if (!el) return;
     const d = digits || 0;
     if (calm()) { el.textContent = to.toFixed(d); return; }
     const t0 = performance.now();
-    const step = t => { const k = Math.min(1, (t - t0) / (ms || 900)), e = 1 - Math.pow(1 - k, 3); el.textContent = (to * e).toFixed(d); if (k < 1) requestAnimationFrame(step); };
+    const step = t => { const k = Math.min(1, (t - t0) / (ms || 900)), e = 1 - Math.pow(1 - k, 3); el.textContent = (to * e).toFixed(d); if (tick) tick(k); if (k < 1) requestAnimationFrame(step); };
     requestAnimationFrame(step);
   }
 
   /* ================= XPゲージ ================= */
-  let xpTimer = 0;
+  // 獲得XPをゲージへ集める音（コインが届く「チャリ」を数回、最後にレジの「ガチャ・チーン」で確定）
+  let xpTimer = 0, xpPay = 0;
   function xpGain(gain, before, after) {
     const el = $('#xpbar');
     const a = SQ.levelOf(before), b = SQ.levelOf(after);
@@ -190,14 +157,22 @@
     else u.style.transform = 'scaleX(' + (b.into / b.need) + ')';
     el.classList.add('show'); el.classList.toggle('lvup', b.lv > a.lv);
     clearTimeout(xpTimer); xpTimer = setTimeout(() => el.classList.remove('show', 'lvup'), 1800);
+    const pay = ++xpPay, total = Math.min(12, 3 + Math.round(gain / 6)), gap = 70;
+    if (!calm()) for (let i = 1; i <= total; i++) setTimeout(() => { if (pay === xpPay) play('coinTick', i); }, 120 + i * gap);
+    const at = calm() ? 450 : 160 + (total + 1) * gap;
+    setTimeout(() => { if (pay === xpPay) play('register'); }, at);
     if (b.lv > a.lv) {
-      play('level'); confetti(60);
       const t = SQ.titleOf(b.lv), up = t !== SQ.titleOf(a.lv);
-      banner('LEVEL UP', 'lv', 'Lv.' + b.lv + (up ? '　称号「' + t + '」' : ''));
+      setTimeout(() => {
+        play('level'); confetti(60);
+        banner('LEVEL UP', 'lv', 'Lv.' + b.lv + (up ? '　称号「' + t + '」' : ''));
+        if (up) setTimeout(() => play('record'), 1500);
+      }, at + 320);
     }
   }
 
   /* ================= 読み上げ（口述の試験官） ================= */
+  // 読み上げの間は BGM を下げたままにする（簿記クエストと同じ）
   function speak(text) {
     if (!set().voice || !window.speechSynthesis) return;
     try {
@@ -206,10 +181,12 @@
       u.lang = 'ja-JP'; u.rate = 1.05;
       const v = speechSynthesis.getVoices().find(v => /ja/i.test(v.lang));
       if (v) u.voice = v;
+      u.onstart = () => bgmHold(true);
+      u.onend = u.onerror = () => bgmHold(false);
       speechSynthesis.speak(u);
     } catch (e) { /* 読み上げできない端末では黙って続ける */ }
   }
-  function hush() { try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) { /* noop */ } }
+  function hush() { try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) { /* noop */ } bgmHold(false); }
   // 一度もタップされていないページで振動を呼ぶとブラウザが警告を出すので、操作があった後だけ
   function haptic(ms) {
     const ua = navigator.userActivation;
@@ -217,7 +194,8 @@
     try { navigator.vibrate(ms || 10); } catch (e) { /* noop */ }
   }
 
-  ['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, unlock, { passive: true }));
-
-  SQ.fx = { play, setVol, unlock, burst, stars, confetti, ring, clear, pop, banner, flash, shake, bump, judge, stamp, fever, countUp, xpGain, speak, hush, haptic, calm };
+  SQ.fx = {
+    play, setVol, unlock, burst, stars, confetti, ring, clear, pop, banner, flash, shake, bump, judge, stamp, fever, countUp, xpGain, speak, hush, haptic, calm,
+    bgm: bgmPlay, bgmStop, bgmHold, setBgmVol, bgmNow: () => (bgm ? bgm.current() : null), sounds: () => Object.keys(SFX), audio: () => ac
+  };
 })();

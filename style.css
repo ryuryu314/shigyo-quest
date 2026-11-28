@@ -570,6 +570,10 @@ body.fever .qpanel { border-color: #ff9cc4; border-top-color: #ff3d9a; box-shado
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 14px; font-weight: 700; }
 .setting input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--pur); flex: 0 0 auto; }
 .setting input[type=range] { width: 46%; accent-color: var(--pur); padding: 0; border: 0; }
+.setting.sfxtest { flex-wrap: wrap; align-items: flex-start; }
+.setting.sfxtest .actions { margin-top: 0; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.setting.sfxtest .actions button { min-height: 36px; padding: 6px 11px; font-size: 12px; }
+.settings .mini { margin-top: -6px; }
 .filebtn { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 10px 15px; min-height: 44px; font-weight: 700; cursor: pointer; background: #fff; }
 .filebtn input { display: none; }
 .list { display: grid; gap: 9px; margin-top: 12px; }

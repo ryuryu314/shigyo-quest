@@ -19,6 +19,8 @@
 <script src="../data/easy.js"></script>
 <script src="../js/store.js"></script>
 <script src="../js/engine.js"></script>
+<script src="../js/synth.js"></script>
+<script src="../js/bgm.js"></script>
 <script>
 (function () {
   'use strict';
@@ -235,11 +237,41 @@
 
   SQ.store.reset();
   try { localStorage.removeItem('shigyo-quest-v1'); } catch (e) { /* noop */ }
-  document.getElementById('out').textContent = out.join('\n');
-  const sum = document.getElementById('sum');
-  sum.className = fails.length ? 'ng' : 'ok';
-  sum.textContent = fails.length ? 'NG ' + fails.length + '件：' + fails.join(' / ') : 'すべてOK（' + out.filter(s => s.startsWith('  ok')).length + '項目）';
-  document.title = (fails.length ? 'NG ' : 'OK ') + document.title;
+  function show(done) {
+    document.getElementById('out').textContent = out.join('\n');
+    const sum = document.getElementById('sum');
+    sum.className = fails.length ? 'ng' : 'ok';
+    sum.textContent = (fails.length ? 'NG ' + fails.length + '件：' + fails.join(' / ') : 'すべてOK（' + out.filter(s => s.startsWith('  ok')).length + '項目）') + (done ? '' : ' … 音のチェック中');
+    document.title = (done ? (fails.length ? 'NG ' : 'OK ') : '… ') + '士業クエスト — 自動チェック';
+  }
+  show(false);
+
+  /* 9. 効果音とBGM（簿記ドパミンクエストと同じ合成。OfflineAudioContext で実際に鳴らして無音でないかを見る） */
+  (async function () {
+    log('\n■ 効果音とBGM');
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!OAC || !window.SQSynth || !window.createBgm) { check(false, '音の合成エンジンを読み込めた'); show(true); return; }
+    const peak = buf => { let m = 0; for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i += 7) m = Math.max(m, Math.abs(d[i])); } return m; };
+    const NEED = ['move', 'bump', 'ok', 'back', 'tick', 'select', 'pick', 'whoosh', 'correct', 'wrong', 'comboBreak', 'gameStart', 'questStart', 'start', 'coin', 'coinTick', 'register', 'stamp', 'combo', 'crit', 'fever', 'level', 'chance', 'rank', 'fanfare', 'count', 'pass', 'fail', 'record', 'daily'];
+    const names = Object.keys(window.SQSynth(null, {}).SFX);
+    const missing = NEED.filter(n => !names.includes(n));
+    check(!missing.length, '使う効果音がすべてある（簿記クエストの ' + names.length + '種）' + (missing.length ? ' 不足：' + missing.join('・') : ''));
+    const silent = [];
+    for (const n of NEED) {
+      const ac = new OAC(2, 44100 * 2.5, 44100), syn = window.SQSynth(ac, { level: () => 0.6, always: true });
+      try { syn.SFX[n](n === 'fanfare' ? 'S' : n === 'count' ? 0.5 : undefined); } catch (e) { silent.push(n + '（エラー）'); continue; }
+      const buf = await ac.startRendering();
+      if (!(peak(buf) > 0.003)) silent.push(n);
+    }
+    check(!silent.length, '効果音 ' + NEED.length + '種を合成して、どれも音が出る' + (silent.length ? ' 無音：' + silent.join('・') : ''));
+    for (const song of ['menu', 'practice', 'fever', 'exam']) {
+      const ac = new OAC(2, 44100 * 3, 44100), b = window.createBgm(ac, { level: () => 0.25, always: true });
+      b.prime(song, 2.8);
+      const buf = await ac.startRendering();
+      check(peak(buf) > 0.003, 'BGM「' + song + '」を合成すると音が出る（3秒）');
+    }
+    show(true);
+  })();
 })();
 </script>
 </body>
