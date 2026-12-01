@@ -5,7 +5,7 @@
  *   - 「解答を見る」で、問題の隣（スマホは問題の下）に解答を出す。開いたら「解答を閉じる」まで次の問題以降も出したまま
  *     （開閉はこのブラウザが覚える）。見た問題は記録に入れない
  *   - 「かんたんに言うと」はいつも表示
- *   - 2分間操作がなければ一時停止。中断した挑戦はこのブラウザに保存して、ホームから続きを解ける
+ *   - どの画面でも、2分間操作がなければ一時停止してBGMを止める。中断した挑戦はこのブラウザに保存して、ホームから続きを解ける
  *   - 下に固定したマークシートで、スクロールせずに解答して次の問題へ
  * 本番の形式（data/exams.js の paper）:
  *   - 問題は本番の問題冊子の書き方で出す（〔第1問〕（配点：2）と［No.1］／問題1（5点）／第1問／【特許・実用新案】1）
@@ -26,6 +26,8 @@
   let view = { name: 'home', p: {} };
   let run = null, last = null, pendingStart = null, modalDismiss = null;
   let autoTimer = 0, lastTick = Date.now(), idleAt = Date.now(), saveTick = 0;
+  // napping: 挑戦中でない画面（ホーム・試験・結果・記録・設定など）で、2分間操作がなく一時停止している（BGMも止める）
+  let napping = false;
 
   /* ================= 画面遷移 ================= */
   function go(name, p, replace) {
@@ -754,8 +756,9 @@
     FX.banner(road() ? 'GAME START' : 'PRACTICE', 'go', runTitle());
   }
   // BGM（簿記クエストと同じ曲の切り替え）：本試験モードは模試の曲、練習は練習の曲（5コンボ以上はフィーバーの曲）、
-  // ほかの画面はメニューの曲。一時停止中は止める
+  // ほかの画面はメニューの曲。一時停止中は（どの画面でも）止める
   function syncBgm() {
+    if (napping) return FX.bgmStop();
     if (view.name === 'run' && run && !run.finished) { if (run.paused) FX.bgmStop(); else FX.bgm(road() ? 'exam' : 'practice'); }
     else FX.bgm('menu');
   }
@@ -1046,6 +1049,22 @@
     syncBgm();
     FX.fever(run.combo >= 5);
   }
+  // 挑戦中でない画面（ホーム・試験・結果・記録・設定など）でも、2分間操作がなければ一時停止してBGMを止める
+  function napOn() {
+    if (napping) return;
+    closeModal(false);
+    napping = true;
+    FX.hush(); FX.bgmStop();
+    modal(`<div class="sheethead"><h2>一時停止</h2></div>
+      <p class="muted">2分間操作がなかったので、一時停止しました。BGMも止めています。</p>
+      <div class="actions"><button class="primary" data-act="wake">続ける</button></div>`);
+  }
+  // 「続ける」・背景のタップ・Esc・ブラウザの戻るなど、どう閉じても再開してBGMを戻す（closeModal から呼ぶ）
+  function napOff() {
+    napping = false;
+    lastTick = idleAt = Date.now();
+    syncBgm();
+  }
   function leave() {
     closeModal(false);
     persist();
@@ -1297,11 +1316,13 @@
     modalDismiss = onDismiss || null;
     modalRoot.innerHTML = `<div class="overlay" data-act="closeModal"><div class="sheetbox" role="dialog" aria-modal="true">${html}</div></div>`;
   }
-  // dismiss=false のときは閉じたときの処理（一時停止の解除など）を呼ばない
+  // dismiss=false のときは閉じたときの処理（一時停止の解除など）を呼ばない。
+  // ただし挑戦中でない画面の一時停止（napping）は、どう閉じても解いてBGMを戻す
   function closeModal(dismiss) {
     const fn = modalDismiss;
     modalDismiss = null;
     modalRoot.innerHTML = '';
+    if (napping) return napOff();
     if (dismiss !== false && fn) fn();
   }
   function settingsModal() {
@@ -1332,7 +1353,7 @@
         <h3>解き方</h3>
         <p>制限時間はありません。かかった時間は、結果画面で時限ごとに本番の試験時間と比べます。「次へ進む」で答え合わせをして次の問題へ。直前の問題の正誤は、次の問題の上に小さく残ります。「解答を見る」を押すと、PCでは問題の隣、スマホでは問題の下に解答が出ます。「解答を閉じる」を押すまで、次の問題以降も解答を出したままにします。解答を見た問題は学習記録に入らず、本試験モードではその挑戦が参考記録になります。</p>
         <h3>中断と再開</h3>
-        <p>「中断」を押すか、2分間操作がないと一時停止します（BGMも止まります）。止まっている間の時間は数えません。ホームに戻っても、解答はこのブラウザに残っていて、「続きを解く」から再開できます。</p>
+        <p>「中断」を押すか、2分間操作がないと一時停止します（BGMも止まります）。止まっている間の時間は数えません。ホームに戻っても、解答はこのブラウザに残っていて、「続きを解く」から再開できます。ホーム・結果・記録・設定などほかの画面でも、2分間操作がなければ一時停止してBGMを止めます（「続ける」で再開）。</p>
         <h3>音</h3>
         <p>効果音とBGMは簿記ドパミンクエストと同じです。BGMはホームなどではメニューの曲、本試験モードでは模試の曲、練習では練習の曲（5コンボ以上でフィーバーの曲）に切り替わります。音量は設定で変えられます。</p>
         <h3>論文・記述・口述</h3>
@@ -1396,6 +1417,7 @@
     startAnyway() { const opt = pendingStart; pendingStart = null; S.suspended = null; SQ.store.save(); closeModal(false); if (opt) startRun(opt); },
     pause() { pause('manual'); },
     resumeClock() { closeModal(); },
+    wake() { closeModal(); },
     leave() { leave(); },
     submit() { submit(); },
     submitNow() { closeModal(false); finish(); },
@@ -1465,7 +1487,8 @@
     if (!el || el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.disabled) return;
     const fn = ACT[el.dataset.act];
     if (!fn) return;
-    if (run && run.paused && view.name === 'run' && !el.closest('#modal-root')) return;
+    if ((napping || (run && run.paused && view.name === 'run')) && !el.closest('#modal-root')) return;
+    idleAt = Date.now(); // ボタンを押したことも操作として数える（一時停止から「ホームへ戻る」直後にまた止まらないように）
     FX.unlock();
     clickSound(el.dataset.act);
     fn(el.dataset, el, ev);
@@ -1514,22 +1537,27 @@
   });
   wide.addEventListener && wide.addEventListener('change', () => { if (view.name === 'run' && run) renderRun('keep'); });
 
-  /* ================= 時間（制限なし）と、2分の無操作で一時停止 ================= */
+  /* ================= 時間（制限なし）と、2分の無操作で一時停止（どの画面でも。BGMも止める） ================= */
   ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'].forEach(t => addEventListener(t, () => { idleAt = Date.now(); }, { capture: true, passive: true }));
   setInterval(() => {
     const now = Date.now(), d = now - lastTick;
     lastTick = now;
-    if (!run || run.finished || run.paused || view.name !== 'run') return;
-    const it = cur();
-    // 表紙を読んでいる間は数えない（本番も「始め」の合図から）
-    if (!document.hidden && d < 5000 && !covering(it)) {
-      run.elapsed += d / 1000;
-      if (hasP() && run.pElapsed[it.pno] != null) run.pElapsed[it.pno] += d / 1000;
+    // 口述の読み上げ中は、操作がなくても止めない
+    if (window.speechSynthesis && speechSynthesis.speaking) idleAt = now;
+    const live = !!run && !run.finished && view.name === 'run';
+    if (live && !run.paused) {
+      const it = cur();
+      // 表紙を読んでいる間は数えない（本番も「始め」の合図から）
+      if (!document.hidden && d < 5000 && !covering(it)) {
+        run.elapsed += d / 1000;
+        if (hasP() && run.pElapsed[it.pno] != null) run.pElapsed[it.pno] += d / 1000;
+      }
+      if (now - saveTick > 10000) { saveTick = now; persist(); }
     }
-    const speaking = window.speechSynthesis && speechSynthesis.speaking;
-    if (speaking) idleAt = now;
-    else if (now - idleAt >= IDLE) pause('idle');
-    if (now - saveTick > 10000) { saveTick = now; persist(); }
+    if (now - idleAt < IDLE) return;
+    // 挑戦中は解答を保存して一時停止（止まっていれば何もしない）。ほかの画面は一時停止の画面を出す。どちらもBGMを止める
+    if (live) pause('idle');
+    else napOn();
   }, 500);
 
   /* ================= 起動 ================= */
@@ -1542,5 +1570,5 @@
   }
   try { history.replaceState({ name: 'home', p: {} }, ''); } catch (e) { /* noop */ }
   render();
-  SQ.debug = { get run() { return run; }, get last() { return last; }, finish, go, pause, idle: ms => { idleAt = Date.now() - ms; } };
+  SQ.debug = { get run() { return run; }, get last() { return last; }, get napping() { return napping; }, finish, go, pause, idle: ms => { idleAt = Date.now() - ms; } };
 })();
